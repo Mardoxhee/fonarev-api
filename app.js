@@ -47,6 +47,7 @@ const allowedOrigins = [
   "http://10.140.0.104:3027/",
   "http://localhost:5173",
   "http://10.140.0.106:5173",
+  "http://10.140.0.106:3032",
 ];
 
 const corsOptions = {
