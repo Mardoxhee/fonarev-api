@@ -40,7 +40,11 @@ exports.exchange = async (req, res) => {
   let snapshot;
   try {
     const root = new URL(base);
-    if (root.protocol !== 'https:' || root.username || root.password) throw new Error('Configuration URL');
+    const allowTestHttp = process.env.NODE_ENV === 'development'
+      && root.protocol === 'http:'
+      && root.hostname === '10.140.0.106'
+      && root.port === '8002';
+    if ((root.protocol !== 'https:' && !allowTestHttp) || root.username || root.password) throw new Error('Configuration URL');
     const code = process.env.FONAREV360_APPLICATION_CODE || 'FHRMS';
     const url = `${root.toString().replace(/\/$/, '')}/user/app/${encodeURIComponent(code)}/${encodeURIComponent(claims.user.id)}`;
     record('permissions', 'CORE_REQUEST_STARTED', { endpoint: '/user/app/{application}/{userId}', applicationCode: code });
