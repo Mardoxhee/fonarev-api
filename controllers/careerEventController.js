@@ -83,6 +83,8 @@ const buildEntryEvent = (agent) => {
   };
 };
 
+exports.buildEntryEvent = buildEntryEvent;
+
 exports.getAgentCareerEvents = async (req, res) => {
   try {
     const agent = await Agent.findById(req.params.agentId)

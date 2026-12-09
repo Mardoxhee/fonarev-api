@@ -18,14 +18,18 @@ exports.upload = async (file, name) => {
   if (/^https?:/i.test(key)) trusted(key);
   return key.trim();
 };
-exports.read = async (key) => {
+async function resolve(key) {
   let url = key;
   if (!/^https?:/i.test(key)) {
     const response = await fetch(base() + '/' + key.split('/').map(encodeURIComponent).join('/'), {headers:headers(), signal:AbortSignal.timeout(15000), redirect:'error'});
     if (!response.ok) throw new Error('Storage resolution failed');
     url = source(await response.json());
   }
-  const response = await fetch(trusted(url), {signal:AbortSignal.timeout(30000), redirect:'error'});
+  return trusted(url);
+}
+exports.resolve = resolve;
+exports.read = async (key) => {
+  const response = await fetch(await resolve(key), {signal:AbortSignal.timeout(30000), redirect:'error'});
   if (!response.ok) throw new Error('Storage read failed');
   const reader = response.body.getReader(); const chunks=[]; let size=0;
   while (true) { const {done,value}=await reader.read(); if(done)break; size+=value.length; if(size>5*1024*1024){await reader.cancel();throw new Error('File too large');} chunks.push(Buffer.from(value)); }

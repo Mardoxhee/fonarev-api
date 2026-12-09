@@ -89,6 +89,8 @@ const buildDossierChecklist = (agent, documentTypes, documents) => {
   };
 };
 
+exports.buildDossierChecklist = buildDossierChecklist;
+
 exports.createDocument = async (req, res) => {
   try {
     const body = { ...req.body };

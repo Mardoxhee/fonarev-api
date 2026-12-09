@@ -46,8 +46,10 @@ const allowedOrigins = [
   "http://10.140.0.104:3027",
   "http://10.140.0.104:3027/",
   "http://localhost:5173",
+  "http://127.0.0.1:5173",
   "http://10.140.0.106:5173",
   "http://10.140.0.106:3032",
+  ...(process.env.HRMS_360_ORIGINS || '').split(',').map(origin => origin.trim()).filter(Boolean),
 ];
 
 const corsOptions = {
@@ -82,6 +84,7 @@ app.use(hrmPaths, cors(corsOptions), (req, res, next) => {
 });
 
 app.use("/public/recruitment", require("./routes/publicRecruitmentRoutes"));
+app.use("/espace-agent/moi", cors(corsOptions), require("./routes/espaceAgentRoutes"));
 
 app.use("/agents", cors(corsOptions), AgentRouter);
 app.use("/accounts", cors(corsOptions), AccountRouter);
