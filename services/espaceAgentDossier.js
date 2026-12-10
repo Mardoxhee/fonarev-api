@@ -11,6 +11,7 @@ const { ErreurEspaceAgent } = require('./espaceAgentCore');
 const identite = 'noms prenom postnom matricule photo emailPro emailPerso phone adresse sexe dateNaissance lieuNaissance nationalite etatcivile provinceOrigin';
 const affectation = 'fonction grade responsableDirect direction division serviceRef service province lieuRecrutement lieuPrestation regionAffectation mutation';
 const contrat = 'statut typeContrat dateEntree dateNotif dateFinContrat datePrevisionnelleRetraite age ageReferenceDate';
+const champsRegles = 'etatcivile nombrenfants fonction grade direction service sexe';
 const famille = 'nombreConjoints nombrenfants nombrePersonnesCharge personnesPrisesEnChargeFonds';
 
 async function ficheParEmail(email, champs, relations = []) {
@@ -42,10 +43,10 @@ async function liensDe(agent, champ) {
 }
 
 async function dossier(email) {
-  const agent = await ficheParEmail(email, 'personnesAcharges documents finsContrat.modalite finsContrat.dateEffet finsContrat.reference finsContrat.observations finsContrat.annexe finsContrat.ancienStatut finsContrat.enregistreLe etatcivile nombrenfants fonction grade direction service sexe', [['direction', 'denomination']]);
+  const agent = await ficheParEmail(email, 'personnesAcharges documents finsContrat.modalite finsContrat.dateEffet finsContrat.reference finsContrat.observations finsContrat.annexe finsContrat.ancienStatut finsContrat.enregistreLe ' + champsRegles, [['direction', 'denomination']]);
   const [membres, fichiers, types] = await Promise.all([
     liensDe(agent, 'personnesAcharges'), liensDe(agent, 'documents'),
-    DocumentType.find({}).select('name code visibility category active required condition sortOrder').lean(),
+    DocumentType.find({}).select('name code visibility category active required condition sortOrder description acceptedFormats').lean(),
   ]);
   const visibles = types.filter(t => t.visibility === 'agent');
   const [personnesAcharges, documents] = await Promise.all([
@@ -67,6 +68,11 @@ async function dossier(email) {
   const { checklist } = buildDossierChecklist(agent, visibles, pieces);
   return {
     personnesAcharges, pieces, finsContrat: agent.finsContrat || [],
+    rubriques: checklist.map(({ documentType: type, required, documents }) => ({
+      _id: type._id, name: type.name, description: type.description, category: type.category,
+      required, acceptedFormats: type.acceptedFormats ?? ['pdf', 'image'],
+      pieceId: documents.find(piece => piece.url)?._id ?? null,
+    })),
     attendues: checklist.filter(item => item.required && !item.submitted).map(item => ({ _id: item.documentType._id, name: item.documentType.name })),
   };
 }
@@ -85,9 +91,23 @@ async function parcours(email) {
   return { careerEvents, disciplinaryEvents };
 }
 
-async function remuneration(email) {
-  const agent = await ficheParEmail(email, 'hrmsFinance salaireNetAcquis');
+async function remuneration(email, champs) {
+  if (champs === 'coordonnees') {
+    const agent = await ficheParEmail(email, '_id +hrmsFinance');
+    return { hrmsFinance: agent.hrmsFinance ?? null };
+  }
+  if (champs === 'net') {
+    const agent = await ficheParEmail(email, '_id +salaireNetAcquis');
+    return { salaireNetAcquis: agent.salaireNetAcquis ?? null };
+  }
+  const agent = await ficheParEmail(email, '_id +hrmsFinance +salaireNetAcquis');
   return { salaireNetAcquis: agent.salaireNetAcquis ?? null, hrmsFinance: agent.hrmsFinance ?? null };
+}
+
+async function photo(email) {
+  const agent = await ficheParEmail(email, 'photo');
+  if (!agent.photo) throw new ErreurEspaceAgent(404, 'PHOTO_ABSENTE', 'Aucune photo dans votre fiche HRMS.');
+  return { url: await require('./lienFichierHrms').resoudre(agent.photo) };
 }
 
 async function lienPiece(email, body) {
@@ -108,4 +128,13 @@ async function lienPiece(email, body) {
   return { url: await require('./lienFichierHrms').resoudre(reference) };
 }
 
-module.exports = { fiche, dossier, parcours, remuneration, lienPiece };
+async function contexteDepot(email, typeId) {
+  const agent = await ficheParEmail(email, champsRegles, [['direction', 'denomination']]);
+  const type = await DocumentType.findOne({ _id: typeId, visibility: 'agent', active: { $ne: false } }).lean();
+  if (!type || !buildDossierChecklist(agent, [type], []).checklist.length) {
+    throw new ErreurEspaceAgent(404, 'TYPE_ABSENT', 'Ce type de pièce ne figure pas dans votre dossier.');
+  }
+  return { agentId: agent._id, type };
+}
+
+module.exports = { fiche, dossier, parcours, remuneration, photo, lienPiece, contexteDepot };

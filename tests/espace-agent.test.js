@@ -63,11 +63,81 @@ test('routes HTTP de l’agent avec session Core, fiche, paie et pointages indé
   assert.equal((await get('', '')).status, 401);
   assert.equal((await get('', jwt.sign({ user: { id: 7 } }, 'autre-cle', { expiresIn: '5m' }))).status, 401);
   assert.equal(appels.length, 0);
+  const annuaire = 'http://127.0.0.1:' + server.address().port + '/agents?usage=interim&page=2&limit=5&fields=emailPerso&search=A%2BB';
+  assert.equal((await http(annuaire)).status, 401);
+  await t.test('GET /agents retourne seulement les champs professionnels pour l’intérim', async sousTest => {
+    const collegue = { _id: 'agent-2', matricule: 'RH-012', noms: 'A+B' };
+    let filtreUtilise;
+    sousTest.mock.method(Agent, 'find', filtre => {
+      filtreUtilise = filtre;
+      assert.deepEqual(filtre.hrmsArchived, { $ne: true });
+      assert.equal(filtre.statut, undefined);
+      assert.ok(filtre.$nor[0].emailPro.test(email) && filtre.$nor[1].emailPerso.test(email));
+      assert.ok(filtre.$and[0].$or[0].noms.test('A+B') && !filtre.$and[0].$or[0].noms.test('aaab'));
+      return {
+        select(champs) { assert.equal(champs, '_id noms postnom prenom matricule fonction grade emailPro statut'); return this; },
+        sort(ordre) { assert.deepEqual(ordre, { noms: 1, prenom: 1, _id: 1 }); return this; },
+        skip(n) { assert.equal(n, 5); return this; }, limit(n) { assert.equal(n, 5); return this; },
+        lean: async () => [collegue],
+      };
+    });
+    sousTest.mock.method(Agent, 'countDocuments', filtre => { assert.deepEqual(filtre, filtreUtilise); return 6; });
+    const reponse = await http(annuaire, { headers: { Authorization: 'Bearer ' + token } });
+    assert.match(reponse.headers.get('cache-control'), /no-store/);
+    assert.deepEqual(await reponse.json(), { status: 'Success', agents: [collegue], totalAgents: 6, page: 2, limit: 5 });
+  });
+  await t.test('catalogue de grades et dépôt personnel par type configuré', async st => {
+    const typeId = '000000000000000000000abc';
+    const type = { _id: typeId, visibility: 'agent', active: true, name: 'Attestation', acceptedFormats: ['pdf'], category: 'identite', required: true };
+    const Grade = require('../models/gradeModel');
+    st.mock.method(Grade, 'find', () => ({
+      select(champs) { assert.equal(champs, '_id libele'); return this; }, sort() { return this; }, lean: async () => [{ _id: 'g1', libele: 'Attaché' }],
+    }));
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const grades = await http(base + '/grades?usage=affectation&fields=salaire', { headers: { Authorization: 'Bearer ' + token } });
+    assert.deepEqual(await grades.json(), { grade: [{ _id: 'g1', libele: 'Attaché' }] });
+    let visible = true, piece, attachments = 0;
+    st.mock.method(DocumentType, 'findOne', filter => {
+      assert.deepEqual(filter, { _id: typeId, active: { $ne: false }, visibility: 'agent' });
+      return query(visible ? type : null);
+    });
+    st.mock.method(Document, 'exists', async () => !!piece);
+    st.mock.method(Document, 'updateOne', async (where, update) => {
+      assert.equal(where.agent, agent._id); assert.equal(where.documentType, typeId);
+      piece = update.$setOnInsert; assert.equal(piece.status, 'depose'); assert.equal(piece.fileName, 'pièce de résidence.pdf');
+    });
+    st.mock.method(Agent, 'updateOne', async (filter, update) => {
+      assert.deepEqual(filter, { _id: agent._id }); assert.match(update.$addToSet.documents, /^[a-f0-9]{24}$/); attachments++;
+    });
+    const upload = st.mock.method(require('../utils/recruitmentStorage'), 'uploadFile', async (bytes, filename, mime) => {
+      assert.equal(mime, 'application/pdf'); assert.match(filename, /^[a-f0-9]{24}\.pdf$/); return 'test/attestation.pdf';
+    });
+    const envoyer = (contenu, extra = false) => {
+      const form = new FormData(); form.append('file', new Blob([contenu], { type: 'application/pdf' }), 'pièce de résidence.pdf');
+      if (extra) form.append('agent', 'autre');
+      return http(base + '/espace-agent/moi/dossier/pieces/' + typeId, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Idempotency-Key': 'a'.repeat(32) }, body: form });
+    };
+    visible = false; assert.equal((await envoyer('%PDF-1.7')).status, 404);
+    visible = true; type.condition = { field: 'grade', operator: 'equals', value: 'Direction' };
+    assert.equal((await envoyer('%PDF-1.7')).status, 404);
+    delete type.condition;
+    assert.equal((await envoyer('image')).status, 415);
+    assert.equal((await envoyer('%PDF-1.7', true)).status, 400);
+    const ok = await envoyer('%PDF-1.7'); assert.equal(ok.status, 201);
+    const id = (await ok.json()).id;
+    assert.deepEqual(await (await envoyer('%PDF-1.7')).json(), { id });
+    assert.equal(upload.mock.callCount(), 1); assert.equal(attachments, 2);
+  });
   const response = await get('?email=autre%40example.test');
   assert.equal(response.status, 200);
   assert.match(response.headers.get('cache-control'), /no-store/);
   assert.equal((await response.json()).agent.matricule, 'RH-7');
   assert.deepEqual(await (await get('/remuneration')).json(), { salaireNetAcquis: 0, hrmsFinance: agent.hrmsFinance });
+  assert.deepEqual(await (await get('/remuneration?champs=net')).json(), { salaireNetAcquis: 0 });
+  assert.deepEqual(await (await get('/remuneration?champs=coordonnees')).json(), { hrmsFinance: agent.hrmsFinance });
+  assert.equal((await (await get('/photo?agentId=autre')).json()).code, 'PHOTO_ABSENTE');
+  lignes = [{ ...agent, photo: 'https://minio2.fonasite.app/portraits/recette.jpg' }];
+  assert.deepEqual(await (await get('/photo?agentId=autre')).json(), { url: lignes[0].photo });
   lignes = [agent, { ...agent, _id: 'a2' }];
   assert.equal((await (await get()).json()).code, 'EMAIL_PARTAGE');
   lignes = [];

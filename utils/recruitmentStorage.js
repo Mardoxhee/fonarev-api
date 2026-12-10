@@ -8,16 +8,18 @@ function trusted(value) {
   if (url.protocol !== 'https:' || !hosts.has(url.hostname) || url.username || url.password) throw new Error('Invalid storage URL');
   return url.href;
 }
-exports.upload = async (file, name) => {
+async function uploadFile(buffer, name, mimeType) {
   const form = new FormData();
-  form.append('file', new Blob([file.buffer], {type:'application/pdf'}), name + '.pdf');
-  const response = await fetch(process.env.FONAREV_FILE_UPLOAD_ROUTE || base() + '/upload', {method:'POST', headers:headers(), body:form, signal:AbortSignal.timeout(30000)});
+  form.append('file', new Blob([buffer], {type: mimeType}), name);
+  const response = await fetch(process.env.FONAREV_FILE_UPLOAD_ROUTE || base() + '/upload', {method:'POST', headers:headers(), body:form, redirect:'error', signal:AbortSignal.timeout(30000)});
   if (!response.ok) throw new Error('Storage upload failed');
   const key = source(await response.json());
   if (typeof key !== 'string' || !key.trim()) throw new Error('Missing storage reference');
   if (/^https?:/i.test(key)) trusted(key);
   return key.trim();
-};
+}
+exports.uploadFile = uploadFile;
+exports.upload = (file, name) => uploadFile(file.buffer, name + '.pdf', 'application/pdf');
 async function resolve(key) {
   let url = key;
   if (!/^https?:/i.test(key)) {

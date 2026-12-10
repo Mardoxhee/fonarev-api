@@ -34,7 +34,11 @@ app.use(bp.json())
 var cors = require("cors");
 app.use(express.json({ limit: '500mb' }));
 app.use(express.urlencoded({ limit: '500mb', extended: true }));
-app.use(express.raw({ limit: '500mb', type: '*/*' }));
+const corpsBrut = express.raw({ limit: '500mb', type: '*/*' });
+app.use((req, res, next) => {
+  if (req.method === 'POST' && /^\/espace-agent\/moi\/dossier\/pieces\/[^/]+\/?$/i.test(req.path)) return next();
+  return corpsBrut(req, res, next);
+});
 app.use(auditLogger);
 
 const allowedOrigins = [
@@ -77,6 +81,36 @@ const corsOptions = {
 const { protect: hrmProtect } = require('./controllers/authController');
 const { authorize: hrmAuthorize } = require('./middlewares/hrmAccess');
 const hrmPaths = ['/agents', '/accounts', '/roles', '/directions', '/divisions', '/services', '/grades', '/provinces', '/documents', '/personnes', '/logs', '/offres-emploi', '/candidatures', '/formulaires'];
+// La même liste d'agents fournit une projection professionnelle aux sessions 360.
+app.get('/agents', cors(corsOptions), async (req, res, next) => {
+  if (req.query.usage !== 'interim') return next();
+  res.set('Cache-Control', 'private, no-store');
+  const { identite360, ErreurEspaceAgent } = require('./services/espaceAgentCore');
+  try {
+    const identite = await identite360(req.get('Authorization'), true);
+    if (!identite.email) return res.status(422).json({ message: 'Adresse du compte 360 indisponible.' });
+    req.annuaire360 = identite.email;
+    res.locals.auditActor = { email: identite.email, firstName: identite.prenom, lastName: identite.nom };
+    return require('./controllers/agentController').getAgents(req, res);
+  } catch (error) {
+    if (error instanceof ErreurEspaceAgent) return res.status(error.status).json({ code: error.code, message: error.message });
+    return next(error);
+  }
+});
+// Seuls les libellés sont nécessaires au formulaire 360. Les barèmes restent dans le module RH.
+app.get('/grades', cors(corsOptions), async (req, res, next) => {
+  if (req.query.usage !== 'affectation') return next();
+  res.set('Cache-Control', 'private, no-store');
+  const { identite360, ErreurEspaceAgent } = require('./services/espaceAgentCore');
+  try {
+    await identite360(req.get('Authorization'), false);
+    const grade = await require('./models/gradeModel').find({}).select('_id libele').sort('libele').lean();
+    return res.json({ grade });
+  } catch (error) {
+    if (error instanceof ErreurEspaceAgent) return res.status(error.status).json({ code: error.code, message: error.message });
+    return next(error);
+  }
+});
 app.use(hrmPaths, cors(corsOptions), (req, res, next) => {
   const path = req.originalUrl.split('?')[0];
   if (/^\/accounts\/(login|sso360|forgotPassword)\/?$/.test(path) || /^\/accounts\/resetPassword\/[^/]+$/.test(path)) return next();

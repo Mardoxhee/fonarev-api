@@ -5,7 +5,7 @@ const Agent = require("../models/agentModel");
 const APIfeatures = require("./../utils/apiFeatures");
 
 const normalizeText = (value) =>
-  String(value || "")
+  String(value ?? "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -22,21 +22,19 @@ const makeCode = (value) =>
 const getAgentFieldValue = (agent, field) => {
   if (!agent || field === "always") return "";
   const value = agent[field];
-  if (!value) return "";
+  if (value == null) return "";
   if (typeof value === "object") return value.denomination || value.nom || value.Province || value.province || value._id || "";
   return value;
 };
 
 const matchesCondition = (documentType, agent) => {
-  if (!documentType.required) return true;
-
   const condition = documentType.condition || { field: "always", operator: "exists" };
   if (!condition.field || condition.field === "always") return true;
 
   const fieldValue = getAgentFieldValue(agent, condition.field);
   const expected = condition.value;
 
-  if (condition.operator === "exists") return Boolean(fieldValue);
+  if (condition.operator === "exists") return fieldValue !== "" && fieldValue != null;
   if (condition.operator === "equals") return normalizeText(fieldValue) === normalizeText(expected);
   if (condition.operator === "contains") return normalizeText(fieldValue).includes(normalizeText(expected));
   if (condition.operator === "greaterThan") return Number(fieldValue || 0) > Number(expected || 0);
@@ -47,7 +45,7 @@ const matchesCondition = (documentType, agent) => {
 
 const documentMatchesType = (document, documentType) => {
   if (!document || !documentType) return false;
-  if (document.documentType && String(document.documentType._id || document.documentType) === String(documentType._id)) return true;
+  if (document.documentType) return String(document.documentType._id || document.documentType) === String(documentType._id);
 
   const documentTypeName = normalizeText(document.type);
   return documentTypeName === normalizeText(documentType.code) || documentTypeName === normalizeText(documentType.name);

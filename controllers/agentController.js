@@ -251,6 +251,25 @@ exports.createAgent = async (req, res) => {
         return res.status(400).json({ message: 'Pagination invalide : page entière positive et limite entre 1 et 500.' });
       }
       const skip = (page - 1) * limit;
+      // Le sélecteur de congé utilise le même référentiel. Le serveur fixe les champs,
+      // le tri et les critères de recherche pour les comptes 360 en libre-service.
+      if (req.annuaire360) {
+        const search = req.query.search ?? '';
+        if (typeof search !== 'string' || search.length > 100) return res.status(400).json({ message: 'Recherche invalide.' });
+        const filtre = await buildAgentQuery({});
+        const email = new RegExp('^\\s*' + escapeRegex(req.annuaire360) + '\\s*$', 'i');
+        filtre.$nor = [{ emailPro: email }, { emailPerso: email }];
+        const mots = search.trim().split(/\s+/).filter(Boolean);
+        if (mots.length) filtre.$and = mots.map(mot => {
+          const texte = new RegExp(escapeRegex(mot), 'i');
+          return { $or: ['noms', 'postnom', 'prenom', 'matricule', 'fonction'].map(champ => ({ [champ]: texte })) };
+        });
+        const [agents, totalAgents] = await Promise.all([
+          Agent.find(filtre).select('_id noms postnom prenom matricule fonction grade emailPro statut').sort({ noms: 1, prenom: 1, _id: 1 }).skip(skip).limit(limit).lean(),
+          Agent.countDocuments(filtre),
+        ]);
+        return res.json({ status: 'Success', agents, totalAgents, page, limit });
+      }
       if (/hrmsFinance|salaireNetAcquis/i.test(String(req.query.fields || ''))) return res.status(403).json({ message: 'Les données bancaires nécessitent un accès RH dédié.' });
       const fields = req.query.fields ? String(req.query.fields).split(",").join(" ") : "-__v";
       const requestedSort = buildSort(req.query.sort);
